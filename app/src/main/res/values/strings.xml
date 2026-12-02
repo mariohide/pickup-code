@@ -4,14 +4,13 @@
 
     <string name="pickup_list_title">取件清单</string>
     <string name="pending_suffix">件待取</string>
+    <string name="cainiao_station">菜鸟驿站</string>
     <string name="piece_count">（%1$d 件）</string>
     <string name="unknown_location">未识别地点</string>
     <string name="reveal_all_codes">查看全部取件码</string>
     <string name="reveal_all_confirm_title">查看全部取件码？</string>
     <string name="reveal_all_confirm_body">本组 %1$d 件待取包裹将显示取件码，并全部记为已取。之后可以逐件撤销。</string>
     <string name="reveal">查看</string>
-    <string name="no_pending_parcels">没有待取的包裹</string>
-    <string name="no_pending_parcels_hint">收到取件短信后，会自动出现在这里</string>
     <string name="picked_suffix">件已取</string>
 
     <string name="phone_tail">尾号 %1$s</string>
@@ -35,7 +34,7 @@
     <string name="load_failed">加载失败</string>
     <string name="retry">重试</string>
     <string name="scan_sms_failed">扫描短信失败</string>
-    <string name="sms_permission_off">短信权限已关闭，新到的包裹不会记录。</string>
+    <string name="sms_permission_off">短信权限已关闭，无法记录新包裹。</string>
     <string name="notifications_off">通知已关闭，新包裹到了不会提醒。关闭此提示后，可在「设置 › 使用说明与权限」里开启。</string>
     <string name="notification_access_off">通知使用权已关闭，取件短信会重复提醒。关闭此提示后，可在「设置 › 使用说明与权限」里开启。</string>
     <string name="dont_show_again">不再提示</string>

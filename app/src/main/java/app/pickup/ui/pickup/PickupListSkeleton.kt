@@ -74,14 +74,21 @@ fun PickupListSkeleton(modifier: Modifier = Modifier) {
     }
 }
 
-/** 「N 件待取」：与大号数字一行等高 */
+/** 汇总：待取件数与菜鸟驿站入口 */
 @Composable
 private fun SummarySkeleton() {
     val lineHeight = with(LocalDensity.current) {
         MaterialTheme.typography.displayLargeEmphasized.lineHeight.toDp()
     }
-    Box(Modifier.height(lineHeight), contentAlignment = Alignment.CenterStart) {
-        Bone(width = 132.dp, height = 40.dp, color = MaterialTheme.colorScheme.surfaceContainerHigh)
+    PickupSummaryCard {
+        val boneColor = MaterialTheme.colorScheme.surfaceContainerHighest
+        Box(
+            modifier = Modifier.weight(1f).heightIn(min = lineHeight),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            Bone(width = 96.dp, height = 40.dp, color = boneColor)
+        }
+        Bone(width = 120.dp, height = ButtonDefaults.MinHeight, color = boneColor, pill = true)
     }
 }
 

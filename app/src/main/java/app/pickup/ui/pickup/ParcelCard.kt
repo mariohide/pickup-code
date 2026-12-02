@@ -45,7 +45,7 @@ private const val MASKED_DOT_COUNT = 6
 fun ParcelCardItem(
     card: ParcelCard,
     onPickUp: (Long) -> Unit,
-    onOpenTaobao: (Long) -> Unit,
+    onOpenCainiaoStation: () -> Unit,
     onUndoPickUp: (Long) -> Unit,
     modifier: Modifier = Modifier,
     shape: Shape = MaterialTheme.shapes.largeIncreased,
@@ -75,7 +75,7 @@ fun ParcelCardItem(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 PickupInfo(card, Modifier.weight(1f))
-                CardAction(card, onPickUp, onOpenTaobao, onUndoPickUp)
+                CardAction(card, onPickUp, onOpenCainiaoStation, onUndoPickUp)
             }
             when {
                 card.state == CardState.MarkFailed -> CardError(
@@ -170,13 +170,16 @@ private fun MaskedCode(modifier: Modifier = Modifier) {
 private fun CardAction(
     card: ParcelCard,
     onPickUp: (Long) -> Unit,
-    onOpenTaobao: (Long) -> Unit,
+    onOpenCainiaoStation: () -> Unit,
     onUndoPickUp: (Long) -> Unit,
 ) {
     val scanToLight = (card.pickupMethod as? PickupMethod.ShelfCode)?.scanToLight == true
     when (card.state) {
         CardState.Pending -> FilledTonalButton(
-            onClick = { if (scanToLight) onOpenTaobao(card.id) else onPickUp(card.id) },
+            onClick = {
+                onPickUp(card.id)
+                if (scanToLight) onOpenCainiaoStation()
+            },
             shapes = ButtonDefaults.shapes(),
             colors = ButtonDefaults.filledTonalButtonColors(
                 containerColor = MaterialTheme.colorScheme.primaryContainer,
@@ -269,7 +272,7 @@ private fun ParcelCardPreview() {
                         undoFailed = false,
                     ),
                     onPickUp = {},
-                    onOpenTaobao = {},
+                    onOpenCainiaoStation = {},
                     onUndoPickUp = {},
                 )
             }

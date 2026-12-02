@@ -6,16 +6,21 @@ import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyListState
@@ -23,6 +28,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowOutward
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.AlertDialog
@@ -35,6 +41,7 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -56,8 +63,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -189,12 +198,10 @@ fun PickupListScreen(
             onScanFailedShown()
         }
     }
-    // 扫码亮灯：与查看取件码一样记为已取并揭码，再打开淘宝（spec §4.1）
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val taobaoMissingText = stringResource(R.string.taobao_not_installed)
-    val onOpenTaobao: (Long) -> Unit = { id ->
-        onPickUp(id)
+    val onOpenCainiaoStation: () -> Unit = {
         if (!context.openTaobaoPickup()) {
             scope.launch { snackbarHostState.showSnackbar(taobaoMissingText) }
         }
@@ -243,7 +250,7 @@ fun PickupListScreen(
                             topInset = topInset,
                             bottomInset = padding.calculateBottomPadding(),
                             onPickUp = onPickUp,
-                            onOpenTaobao = onOpenTaobao,
+                            onOpenCainiaoStation = onOpenCainiaoStation,
                             onPickUpAll = onPickUpAll,
                             onUndoPickUp = onUndoPickUp,
                             // 挂在下拉刷新里层，顶栏只跟随列表自身的滚动
@@ -281,7 +288,7 @@ private fun PickupList(
     topInset: Dp,
     bottomInset: Dp,
     onPickUp: (Long) -> Unit,
-    onOpenTaobao: (Long) -> Unit,
+    onOpenCainiaoStation: () -> Unit,
     onPickUpAll: (List<Long>) -> Unit,
     onUndoPickUp: (Long) -> Unit,
     modifier: Modifier = Modifier,
@@ -301,7 +308,7 @@ private fun PickupList(
         // 同时只显示一条（spec message_source §5）
         when (permissionBanner) {
             PermissionBannerState.Sms -> item(key = "sms-permission") {
-                SmsPermissionBanner(onEnableSmsPermission, animateListItem().padding(bottom = 8.dp))
+                SmsPermissionBanner(onEnableSmsPermission, animateListItem().padding(bottom = 12.dp))
             }
             is PermissionBannerState.Notifications -> item(key = "notifications") {
                 DismissiblePermissionBanner(
@@ -309,7 +316,7 @@ private fun PickupList(
                     status = permissionBanner.status,
                     onEnable = onEnableNotifications,
                     onDismiss = { onDismissBanner(DismissibleBanner.Notifications) },
-                    modifier = animateListItem().padding(bottom = 8.dp),
+                    modifier = animateListItem().padding(bottom = 12.dp),
                 )
             }
             PermissionBannerState.NotificationAccess -> item(key = "notification-access") {
@@ -318,40 +325,20 @@ private fun PickupList(
                     status = PermissionStatus.SettingsOnly,
                     onEnable = onEnableNotificationAccess,
                     onDismiss = { onDismissBanner(DismissibleBanner.NotificationAccess) },
-                    modifier = animateListItem().padding(bottom = 8.dp),
+                    modifier = animateListItem().padding(bottom = 12.dp),
                 )
             }
             null -> Unit
         }
         item(key = "summary") {
-            PendingSummary(content.pendingCount)
-        }
-        if (content.groups.isEmpty()) {
-            item(key = "no-pending") {
-                // 新用户首次扫描常常一件都没有，第二行说明应用在工作（spec §8）
-                Column(
-                    modifier = Modifier.padding(vertical = 24.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Text(
-                        text = stringResource(R.string.no_pending_parcels),
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        text = stringResource(R.string.no_pending_parcels_hint),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
+            PendingSummary(content.pendingCount, onOpenCainiaoStation)
         }
         content.groups.forEach { group ->
             item(key = "group:${group.location}", contentType = "group-header") {
                 LocationGroupHeader(group, onPickUpAll, animateListItem().padding(top = 16.dp, bottom = 6.dp))
             }
             itemsIndexed(group.cards, key = { _, card -> card.id }, contentType = { _, _ -> "card" }) { index, card ->
-                SegmentedParcelCard(card, index, group.cards.size, onPickUp, onOpenTaobao, onUndoPickUp)
+                SegmentedParcelCard(card, index, group.cards.size, onPickUp, onOpenCainiaoStation, onUndoPickUp)
             }
         }
         if (content.picked.isNotEmpty()) {
@@ -359,7 +346,7 @@ private fun PickupList(
                 PickedHeader(content.picked.size, animateListItem().padding(top = 64.dp, bottom = 8.dp))
             }
             itemsIndexed(content.picked, key = { _, card -> card.id }, contentType = { _, _ -> "card" }) { index, card ->
-                SegmentedParcelCard(card, index, content.picked.size, onPickUp, onOpenTaobao, onUndoPickUp)
+                SegmentedParcelCard(card, index, content.picked.size, onPickUp, onOpenCainiaoStation, onUndoPickUp)
             }
         }
     }
@@ -426,13 +413,13 @@ private fun LazyItemScope.SegmentedParcelCard(
     index: Int,
     count: Int,
     onPickUp: (Long) -> Unit,
-    onOpenTaobao: (Long) -> Unit,
+    onOpenCainiaoStation: () -> Unit,
     onUndoPickUp: (Long) -> Unit,
 ) {
     ParcelCardItem(
         card = card,
         onPickUp = onPickUp,
-        onOpenTaobao = onOpenTaobao,
+        onOpenCainiaoStation = onOpenCainiaoStation,
         onUndoPickUp = onUndoPickUp,
         modifier = animateListItem(),
         // 同组首尾大圆角、中间小圆角，连成一组
@@ -519,18 +506,57 @@ private fun DismissiblePermissionBanner(
 }
 
 @Composable
-private fun PendingSummary(pendingCount: Int, modifier: Modifier = Modifier) {
-    // 「4 件待取」：数字是全页唯一的大字，后缀与之基线对齐
-    Row(modifier = modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(
-            text = pendingCount.toString(),
-            style = MaterialTheme.typography.displayLargeEmphasized,
-            modifier = Modifier.alignByBaseline(),
-        )
-        Text(
-            text = stringResource(R.string.pending_suffix),
-            style = MaterialTheme.typography.titleLarge,
-            modifier = Modifier.alignByBaseline(),
+private fun PendingSummary(pendingCount: Int, onOpenCainiaoStation: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val containerColor = colors.surfaceContainer
+    val containerLuminance = containerColor.luminance()
+    val outlineLuminance = colors.outline.luminance()
+    val outlineContrast = (maxOf(containerLuminance, outlineLuminance) + 0.05f) /
+        (minOf(containerLuminance, outlineLuminance) + 0.05f)
+    val borderColor = if (outlineContrast >= 3f) colors.outline else colors.onSurfaceVariant
+    PickupSummaryCard(containerColor = containerColor) {
+        // 「4 件待取」：数字是全页唯一的大字，后缀与之基线对齐
+        Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                text = pendingCount.toString(),
+                style = MaterialTheme.typography.displayLargeEmphasized,
+                modifier = Modifier.alignByBaseline(),
+            )
+            Text(
+                text = stringResource(R.string.pending_suffix),
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f, fill = false).alignByBaseline(),
+            )
+        }
+        OutlinedButton(
+            onClick = onOpenCainiaoStation,
+            shapes = ButtonDefaults.shapes(),
+            border = BorderStroke(1.dp, borderColor),
+        ) {
+            Text(stringResource(R.string.cainiao_station))
+            Spacer(Modifier.width(ButtonDefaults.IconSpacing))
+            Icon(Icons.Rounded.ArrowOutward, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
+        }
+    }
+}
+
+/** 汇总和首次加载骨架使用相同的卡片与内边距。 */
+@Composable
+internal fun PickupSummaryCard(
+    containerColor: Color = MaterialTheme.colorScheme.surfaceContainer,
+    content: @Composable RowScope.() -> Unit,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.extraLarge,
+        color = containerColor,
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            content = content,
         )
     }
 }
