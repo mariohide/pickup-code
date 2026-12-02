@@ -43,7 +43,7 @@
   - 装到测试机并启动：`./gradlew :app:installDebug && adb shell am force-stop app.pickup && adb shell am start -n app.pickup/.MainActivity`
   - 测试机上装的若是正式签名的版本（如从 GitHub Release 下载），`installDebug` 会因签名不符失败。不要卸载，卸载会清掉数据；改为本地用正式密钥打 release 包覆盖安装（见下）。
 - release 包：
-  - 签名读 `keystore.properties` 或 CI 环境变量，本地没配时退回 debug 签名。
+  - 签名读 `keystore.properties` 或 CI 环境变量，本地没配时退回 debug 签名。2026-12-02 轮换到新发版证书（SHA-256 指纹以 `6b5e13d0` 开头）。正式 APK 会带 `app/signing/release.lineage` 中的 v3 签名轮换证明，旧证书签名的版本可覆盖升级。该文件只含公开证书与轮换证明，构建只需要新私钥。
   - R8 混淆不需要额外保留规则：NavKey 序列化靠类名反射，kotlinx-serialization 自带的规则已保留 `INSTANCE` 与 `serializer()`。
   - 手动装 release 包要用 `adb install --no-incremental`：默认的增量安装会跳过预编译，应用全程解释执行，动画明显卡顿。装好后让 ProfileInstaller 写入基线配置文件，再按 bg-dexopt 编译（会先合并配置）并启动：
     `adb shell am broadcast -a androidx.profileinstaller.action.INSTALL_PROFILE app.pickup/androidx.profileinstaller.ProfileInstallReceiver && adb shell am force-stop app.pickup && adb shell cmd package compile -r bg-dexopt -f app.pickup && adb shell am start -n app.pickup/.MainActivity`

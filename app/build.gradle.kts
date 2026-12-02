@@ -1,5 +1,12 @@
+import com.android.build.api.artifact.ArtifactTransformationRequest
+import com.android.build.api.artifact.SingleArtifact
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import org.gradle.process.ExecOperations
+import org.gradle.work.DisableCachingByDefault
+import java.security.KeyStore
+import java.security.MessageDigest
 import java.util.Properties
+import javax.inject.Inject
 
 plugins {
     alias(libs.plugins.android.application)
@@ -81,6 +88,62 @@ android {
     }
 }
 
+@DisableCachingByDefault(because = "签名中使用本地或 CI 的密钥库")
+abstract class RotateReleaseApkSignature @Inject constructor(
+    private val execution: ExecOperations,
+) : DefaultTask() {
+    @get:InputDirectory abstract val inputApks: DirectoryProperty
+    @get:OutputDirectory abstract val outputApks: DirectoryProperty
+    @get:InputFile abstract val apksigner: RegularFileProperty
+    @get:InputFile abstract val lineage: RegularFileProperty
+    @get:InputFile abstract val keyStore: RegularFileProperty
+    @get:Input abstract val keyAlias: Property<String>
+    @get:Internal abstract val storePassword: Property<String>
+    @get:Internal abstract val keyPassword: Property<String>
+    @get:Internal abstract val transformation: Property<ArtifactTransformationRequest<RotateReleaseApkSignature>>
+
+    @TaskAction
+    fun sign() {
+        val store = keyStore.get().asFile
+        val alias = keyAlias.get()
+        val certificate = KeyStore.getInstance(store, storePassword.get().toCharArray()).getCertificate(alias)
+        val fingerprint = MessageDigest.getInstance("SHA-256").digest(certificate.encoded).toHexString()
+        check(fingerprint == "6b5e13d0d14982af1e743158bcfa7841dfd1877e62b950ff4598da3da6288bff") {
+            "release 签名证书与轮换证明中的新证书不符"
+        }
+
+        val output = outputApks.get().asFile
+        output.mkdirs()
+        transformation.get().submit(this) { artifact ->
+            val input = File(artifact.outputFile)
+            val apk = output.resolve(input.name)
+            execution.javaexec {
+                classpath(apksigner)
+                mainClass.set("com.android.apksigner.ApkSignerTool")
+                environment("PICKUP_RELEASE_STORE_PASSWORD", storePassword.get())
+                environment("PICKUP_RELEASE_KEY_PASSWORD", keyPassword.get())
+                args(
+                    "sign",
+                    "--ks", store.absolutePath,
+                    "--ks-key-alias", alias,
+                    "--ks-pass", "env:PICKUP_RELEASE_STORE_PASSWORD",
+                    "--key-pass", "env:PICKUP_RELEASE_KEY_PASSWORD",
+                    "--lineage", lineage.get().asFile.absolutePath,
+                    // 应用最低支持 API 29，v3 已能验证轮换。v1/v2 带轮换时仍需旧私钥。
+                    "--rotation-min-sdk-version", "28",
+                    "--v1-signing-enabled", "false",
+                    "--v2-signing-enabled", "false",
+                    "--v3-signing-enabled", "true",
+                    "--v4-signing-enabled", "false",
+                    "--out", apk.absolutePath,
+                    input.absolutePath,
+                )
+            }
+            apk
+        }
+    }
+}
+
 // 生成基线配置文件时 baselineprofile 插件建的构建类型：装成独立应用，
 // 测试跑完卸载时不会连带卸掉测试机上真正在用的 app.pickup 和它的数据。
 // 在 buildTypes 里设后缀会被插件按 release 覆盖，所以在变体上设
@@ -89,6 +152,22 @@ androidComponents {
         if (variant.buildType == "nonMinifiedRelease" || variant.buildType == "benchmarkRelease") {
             variant.applicationId.set("app.pickup.benchmark")
         }
+    }
+    onVariants(selector().withBuildType("release")) { variant ->
+        val releaseSigning = android.signingConfigs.findByName("release") ?: return@onVariants
+        val buildTools = android.buildToolsVersion
+        val signRelease = tasks.register<RotateReleaseApkSignature>("rotateReleaseApkSignature") {
+            apksigner.set(sdkComponents.sdkDirectory.map { it.file("build-tools/$buildTools/lib/apksigner.jar") })
+            lineage.set(layout.projectDirectory.file("signing/release.lineage"))
+            keyStore.fileValue(releaseSigning.storeFile)
+            keyAlias.set(releaseSigning.keyAlias)
+            storePassword.set(releaseSigning.storePassword)
+            keyPassword.set(releaseSigning.keyPassword)
+        }
+        val transformation = variant.artifacts.use(signRelease)
+            .wiredWithDirectories(RotateReleaseApkSignature::inputApks, RotateReleaseApkSignature::outputApks)
+            .toTransformMany(SingleArtifact.APK)
+        signRelease.configure { this.transformation.set(transformation) }
     }
 }
 
