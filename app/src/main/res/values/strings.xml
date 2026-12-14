@@ -3,22 +3,38 @@
     <string name="app_name">取件码</string>
 
     <string name="pickup_list_title">取件清单</string>
+    <string name="pickup_history_title">取件记录</string>
     <string name="pending_suffix">件待取</string>
     <string name="cainiao_station">菜鸟驿站</string>
-    <string name="piece_count">（%1$d 件）</string>
+    <string name="location_piece_count">%1$d 件</string>
     <string name="unknown_location">未识别地点</string>
-    <string name="reveal_all_codes">查看全部取件码</string>
-    <string name="reveal_all_confirm_title">查看全部取件码？</string>
-    <string name="reveal_all_confirm_body">本组 %1$d 件待取包裹将显示取件码，并全部记为已取。之后可以逐件撤销。</string>
-    <string name="reveal">查看</string>
-    <string name="picked_suffix">件已取</string>
 
     <string name="phone_tail">尾号 %1$s</string>
     <string name="arrived_on">%1$d月%2$d日到件</string>
+    <string name="arrived_today_at">今天 %1$02d:%2$02d 到件</string>
+    <string name="arrived_range">%1$s – %2$s</string>
+    <string name="arrived_today_short">今天 %1$02d:%2$02d</string>
+    <string name="arrived_date_short">%1$d月%2$d日</string>
+    <string name="picked_today_at">今天 %1$02d:%2$02d 已取</string>
+    <string name="picked_on">%1$d月%2$d日已取</string>
     <string name="locker_number">%1$s号柜</string>
     <string name="compartment">%1$s格口</string>
 
+    <string name="scan_to_light_hint">需到站扫码亮灯</string>
+    <string name="method_summary_codes">%1$d 件取件码</string>
+    <string name="method_summary_scan_to_light">%1$d 件扫码亮灯</string>
+    <string name="method_summary_other">%1$d 件其他方式</string>
+
     <string name="reveal_code">查看取件码</string>
+    <string name="share">分享</string>
+    <string name="share_pickup_code">分享取件码</string>
+    <string name="share_group_codes">分享本组取件码</string>
+    <string name="share_all_codes">分享全部取件码</string>
+    <string name="share_location_line">取件地点：%1$s</string>
+    <string name="share_code_line">取件码：%1$s</string>
+    <string name="share_phone_tail_line">手机尾号：%1$s</string>
+    <string name="share_numbered_code_line">%1$d. 取件码：%2$s</string>
+    <string name="share_numbered_code_line_with_note">%1$d. 取件码：%2$s（%3$s）</string>
     <string name="open_cainiao_station">打开菜鸟驿站</string>
     <string name="taobao_not_installed">没有找到淘宝 App</string>
     <string name="notification_title_with_location">新包裹已到达%1$s</string>
@@ -26,7 +42,12 @@
     <string name="notification_content">剩%1$d件未取包裹，在%2$d个地点。</string>
     <string name="mark_picked_up">标记已取</string>
     <string name="undo_picked_up">撤销已取</string>
+    <string name="undo_all">全部撤销</string>
+    <string name="undo">撤销</string>
     <string name="restore_pending">改回待取</string>
+    <string name="restored_to_pending">已改回待取</string>
+    <string name="shared_and_marked_picked">已分享并记为已取</string>
+    <string name="no_pickup_history">还没有已取记录</string>
 
     <string name="mark_picked_up_failed">未能标记已取</string>
     <string name="undo_failed">撤销失败</string>

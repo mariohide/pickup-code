@@ -1,6 +1,5 @@
 package app.pickup.ui.pickup
 
-import android.database.sqlite.SQLiteException
 import app.pickup.data.DismissibleBanner
 import app.pickup.data.FakeMessageScanRepository
 import app.pickup.data.FakeParcelRepository
@@ -10,10 +9,6 @@ import app.pickup.model.ParcelStatus
 import app.pickup.model.PickupMethod
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -25,6 +20,7 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -35,7 +31,7 @@ import java.time.ZoneOffset
 @OptIn(ExperimentalCoroutinesApi::class)
 class PickupListViewModelTest {
 
-    private val clock = Clock.fixed(Instant.parse("2026-10-22T08:00:00Z"), ZoneOffset.UTC)
+    private val clock = Clock.fixed(Instant.parse("2026-12-14T08:00:00Z"), ZoneOffset.UTC)
     private val parcels = FakeParcelRepository()
     private val scanner = FakeMessageScanRepository(parcels)
     private val preferences = FakeUserPreferences()
@@ -47,115 +43,61 @@ class PickupListViewModelTest {
     fun tearDown() = Dispatchers.resetMain()
 
     @Test
-    fun `查看取件码后卡片留在待取区原位，待取件数减少`() = runTest {
-        parcels.items.value = listOf(pending(1), pending(2))
+    fun `首页仅展示待取包裹并按地点聚合`() = runTest {
+        parcels.items.value = listOf(
+            pending(1, location = "阳光小区3号楼"),
+            pending(2, location = "阳光小区3号楼"),
+            picked(3, location = "旧站点"),
+        )
         val viewModel = viewModel()
         collect(viewModel)
-
-        viewModel.pickUp(1)
 
         val content = viewModel.uiState.value as PickupListUiState.Content
-        assertEquals(listOf(2L, 1L), content.groups.single().cards.map { it.id })
-        assertEquals(CardState.Revealed, content.groups.single().cards.single { it.id == 1L }.state)
-        assertTrue(content.picked.isEmpty())
-        assertEquals(1, content.pendingCount)
+        assertEquals(2, content.pendingCount)
+        assertEquals(listOf("阳光小区3号楼"), content.locations.map { it.location })
+        assertEquals(listOf(2L, 1L), content.locations.single().parcelIds)
     }
 
     @Test
-    fun `下拉刷新后按最新状态重新归类`() = runTest {
+    fun `首页分享并记为已取后移出待取并提供撤销，撤销后恢复待取`() = runTest {
         parcels.items.value = listOf(pending(1), pending(2))
         val viewModel = viewModel()
         collect(viewModel)
 
-        viewModel.pickUp(1)
-        viewModel.refresh()
-        advanceUntilIdle()
+        viewModel.markSharedPickedUp(listOf(1L, 2L))
 
-        val content = viewModel.uiState.value as PickupListUiState.Content
-        assertEquals(listOf(2L), content.groups.single().cards.map { it.id })
-        assertEquals(listOf(1L), content.picked.map { it.id })
-        assertFalse(content.isRefreshing)
+        val afterShare = viewModel.uiState.value as PickupListUiState.Content
+        assertEquals(0, afterShare.pendingCount)
+        assertTrue(afterShare.locations.isEmpty())
+        assertEquals(listOf(1L, 2L), afterShare.recentShare?.ids)
+
+        viewModel.undoRecentShare(listOf(1L, 2L))
+
+        val afterUndo = viewModel.uiState.value as PickupListUiState.Content
+        assertEquals(2, afterUndo.pendingCount)
+        assertNull(afterUndo.recentShare)
     }
 
     @Test
-    fun `下拉刷新态至少保持 700 毫秒，结束时才重新归类`() = runTest {
+    fun `首页分享部分标记失败时，失败包裹留在卡片内显式提示并可重试`() = runTest {
         parcels.items.value = listOf(pending(1), pending(2))
+        parcels.failWriteIds = setOf(2L)
         val viewModel = viewModel()
         collect(viewModel)
 
-        viewModel.pickUp(1)
-        viewModel.refresh()
-        advanceTimeBy(699)
+        viewModel.markSharedPickedUp(listOf(1L, 2L))
 
-        val during = viewModel.uiState.value as PickupListUiState.Content
-        assertTrue(during.isRefreshing)
-        assertEquals(listOf(2L, 1L), during.groups.single().cards.map { it.id })
+        val failedState = viewModel.uiState.value as PickupListUiState.Content
+        assertEquals(1, failedState.pendingCount)
+        assertEquals(listOf(2L), failedState.locations.single().shareMarkFailedIds)
+        assertEquals(listOf(1L), failedState.recentShare?.ids)
 
-        advanceTimeBy(2)
+        parcels.failWriteIds = emptySet()
+        viewModel.markSharedPickedUp(listOf(2L))
 
-        val after = viewModel.uiState.value as PickupListUiState.Content
-        assertFalse(after.isRefreshing)
-        assertEquals(listOf(2L), after.groups.single().cards.map { it.id })
-    }
-
-    @Test
-    fun `下拉刷新后再查看取件码，卡片仍留在原位`() = runTest {
-        parcels.items.value = listOf(pending(1), pending(2))
-        val viewModel = viewModel()
-        collect(viewModel)
-
-        viewModel.refresh()
-        advanceUntilIdle()
-        viewModel.pickUp(2)
-
-        val content = viewModel.uiState.value as PickupListUiState.Content
-        assertEquals(listOf(2L, 1L), content.groups.single().cards.map { it.id })
-        assertEquals(CardState.Revealed, content.groups.single().cards.single { it.id == 2L }.state)
-        assertTrue(content.picked.isEmpty())
-    }
-
-    @Test
-    fun `去设置页再回来时按最新状态重新归类`() = runTest {
-        parcels.items.value = listOf(pending(1), pending(2))
-        val viewModel = viewModel()
-        collect(viewModel)
-
-        viewModel.pickUp(1)
-        viewModel.leave()
-
-        val content = viewModel.uiState.value as PickupListUiState.Content
-        assertEquals(listOf(2L), content.groups.single().cards.map { it.id })
-        assertEquals(listOf(1L), content.picked.map { it.id })
-    }
-
-    @Test
-    fun `撤销已取后卡片仍在原位，恢复待取`() = runTest {
-        parcels.items.value = listOf(pending(1))
-        val viewModel = viewModel()
-        collect(viewModel)
-
-        viewModel.pickUp(1)
-        viewModel.undoPickUp(1)
-
-        val card = (viewModel.uiState.value as PickupListUiState.Content).groups.single().cards.single()
-        assertEquals(CardState.Pending, card.state)
-    }
-
-    @Test
-    fun `记为已取失败时卡片显示为 MarkFailed，重试成功后恢复`() = runTest {
-        parcels.items.value = listOf(pending(1))
-        val viewModel = viewModel()
-        collect(viewModel)
-
-        parcels.failWrites = true
-        viewModel.pickUp(1)
-        val failed = (viewModel.uiState.value as PickupListUiState.Content).groups.single().cards.single()
-        assertEquals(CardState.MarkFailed, failed.state)
-
-        parcels.failWrites = false
-        viewModel.pickUp(1)
-        val retried = (viewModel.uiState.value as PickupListUiState.Content).groups.single().cards.single()
-        assertEquals(CardState.Revealed, retried.state)
+        val retriedState = viewModel.uiState.value as PickupListUiState.Content
+        assertEquals(0, retriedState.pendingCount)
+        assertTrue(retriedState.locations.isEmpty())
     }
 
     @Test
@@ -171,18 +113,17 @@ class PickupListViewModelTest {
     }
 
     @Test
-    fun `静默扫描到的新包裹插入对应的组，不移动已有卡片`() = runTest {
-        parcels.items.value = listOf(pending(1), pending(2))
+    fun `静默扫描到的新包裹直接并入对应地点卡片`() = runTest {
+        parcels.items.value = listOf(pending(1))
         val viewModel = viewModel()
         collect(viewModel)
 
-        viewModel.pickUp(1)
-        scanner.nextScan = listOf(pending(3))
+        scanner.nextScan = listOf(pending(2))
         viewModel.scan()
 
         val content = viewModel.uiState.value as PickupListUiState.Content
-        assertEquals(listOf(3L, 2L, 1L), content.groups.single().cards.map { it.id })
-        assertEquals(CardState.Revealed, content.groups.single().cards.single { it.id == 1L }.state)
+        assertEquals(2, content.pendingCount)
+        assertEquals(listOf(2L, 1L), content.locations.single().parcelIds)
     }
 
     @Test
@@ -198,55 +139,43 @@ class PickupListViewModelTest {
     }
 
     @Test
-    fun `下拉刷新会扫描短信，新包裹随重新归类一起出现`() = runTest {
+    fun `下拉刷新态至少保持 700 毫秒并扫描短信`() = runTest {
         parcels.items.value = listOf(pending(1))
         val viewModel = viewModel()
         collect(viewModel)
 
         scanner.nextScan = listOf(pending(2))
         viewModel.refresh()
-        advanceUntilIdle()
+        advanceTimeBy(699)
 
-        val content = viewModel.uiState.value as PickupListUiState.Content
+        assertTrue((viewModel.uiState.value as PickupListUiState.Content).isRefreshing)
+
+        advanceTimeBy(2)
+
+        val after = viewModel.uiState.value as PickupListUiState.Content
+        assertFalse(after.isRefreshing)
         assertEquals(1, scanner.scanCount)
-        assertEquals(listOf(2L, 1L), content.groups.single().cards.map { it.id })
+        assertEquals(2, after.pendingCount)
     }
 
     @Test
-    fun `下拉刷新扫描失败时提示，列表保持不变`() = runTest {
-        parcels.items.value = listOf(pending(1), pending(2))
+    fun `下拉刷新扫描失败时提示，无短信权限时不提示失败`() = runTest {
+        parcels.items.value = listOf(pending(1))
         val viewModel = viewModel()
         collect(viewModel)
 
-        viewModel.pickUp(1)
         scanner.failure = FakeMessageScanRepository.Failure.ReadFailed
         viewModel.refresh()
         advanceUntilIdle()
-
-        val content = viewModel.uiState.value as PickupListUiState.Content
-        assertTrue(content.scanFailed)
-        assertFalse(content.isRefreshing)
-        assertEquals(listOf(2L, 1L), content.groups.single().cards.map { it.id })
+        assertTrue((viewModel.uiState.value as PickupListUiState.Content).scanFailed)
 
         viewModel.onScanFailedShown()
         assertFalse((viewModel.uiState.value as PickupListUiState.Content).scanFailed)
-    }
 
-    @Test
-    fun `没有短信权限时下拉刷新只重新归类，不提示失败`() = runTest {
-        parcels.items.value = listOf(pending(1), pending(2))
-        val viewModel = viewModel()
-        collect(viewModel)
-
-        viewModel.pickUp(1)
         scanner.failure = FakeMessageScanRepository.Failure.NoPermission
         viewModel.refresh()
         advanceUntilIdle()
-
-        val content = viewModel.uiState.value as PickupListUiState.Content
-        assertFalse(content.scanFailed)
-        assertEquals(listOf(2L), content.groups.single().cards.map { it.id })
-        assertEquals(listOf(1L), content.picked.map { it.id })
+        assertFalse((viewModel.uiState.value as PickupListUiState.Content).scanFailed)
     }
 
     @Test
@@ -258,21 +187,8 @@ class PickupListViewModelTest {
         viewModel.onPermissionsChecked(notificationsGranted = false, notificationAccessGranted = false)
         assertEquals(setOf(DismissibleBanner.NotificationAccess), (viewModel.uiState.value as PickupListUiState.Content).dismissedBanners)
 
-        // 开启过通知使用权，之后再被关掉时横幅应重新出现
         viewModel.onPermissionsChecked(notificationsGranted = false, notificationAccessGranted = true)
         assertTrue((viewModel.uiState.value as PickupListUiState.Content).dismissedBanners.isEmpty())
-    }
-
-    @Test
-    fun `两条可关的横幅各记各的`() = runTest {
-        val viewModel = viewModel()
-        collect(viewModel)
-
-        viewModel.dismissBanner(DismissibleBanner.Notifications)
-        viewModel.dismissBanner(DismissibleBanner.NotificationAccess)
-        viewModel.onPermissionsChecked(notificationsGranted = true, notificationAccessGranted = false)
-
-        assertEquals(setOf(DismissibleBanner.NotificationAccess), (viewModel.uiState.value as PickupListUiState.Content).dismissedBanners)
     }
 
     private fun viewModel() = PickupListViewModel(parcels, scanner, preferences, clock)
@@ -281,13 +197,17 @@ class PickupListViewModelTest {
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.uiState.collect {} }
     }
 
-    private fun pending(id: Long) = Parcel(
+    private fun pending(id: Long, location: String = "阳光小区3号楼") = Parcel(
         id = id,
         carrier = "申通快递",
         arrivedAt = clock.instant().minusSeconds(3600 - id),
-        location = "阳光小区3号楼",
+        location = location,
         phoneTail = "1234",
         pickupMethod = PickupMethod.ShelfCode("3-2-$id"),
         status = ParcelStatus.Pending,
+    )
+
+    private fun picked(id: Long, location: String) = pending(id, location).copy(
+        status = ParcelStatus.PickedUp(clock.instant().minusSeconds(60)),
     )
 }

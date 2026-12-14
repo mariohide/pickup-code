@@ -1,11 +1,5 @@
 package app.pickup.ui.pickup
 
-import android.content.Context
-import android.content.Intent
-import android.net.Uri
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,8 +10,6 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -29,9 +21,9 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowOutward
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ContainedLoadingIndicator
@@ -39,12 +31,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.ListItemDefaults
-import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -55,11 +48,8 @@ import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
@@ -91,22 +81,23 @@ import app.pickup.ui.permission.rememberAppPermissions
 import app.pickup.ui.theme.PickupTheme
 import kotlinx.coroutines.launch
 import java.time.LocalDate
+import java.time.LocalDateTime
 
 @Composable
 fun PickupListRoute(
+    onOpenLocation: (location: String?, parcelIds: List<Long>, openCainiao: Boolean) -> Unit,
+    onOpenHistory: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
     viewModel: PickupListViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    // 启动时不再自动弹系统权限窗：申请改在首次引导里由用户点按钮发起，之后缺的权限只靠横幅提醒（spec onboarding §4）
     val permissions = rememberAppPermissions()
     val notificationsGranted = permissions.notifications == PermissionStatus.Granted
     LaunchedEffect(notificationsGranted, permissions.notificationAccess) {
         viewModel.onPermissionsChecked(notificationsGranted, permissions.notificationAccess)
     }
-    // 进入本页、回到前台（含从系统设置开启权限回来）时静默扫描（spec §8）
     LifecycleStartEffect(viewModel) {
         // 新包裹通知里的包裹清单上都有（spec message_source §6）
         NotificationManagerCompat.from(context).cancelAll()
@@ -126,15 +117,15 @@ fun PickupListRoute(
         onEnableNotificationAccess = permissions::openNotificationAccessSettings,
         onDismissBanner = viewModel::dismissBanner,
         onScanFailedShown = viewModel::onScanFailedShown,
-        onPickUp = viewModel::pickUp,
-        onPickUpAll = viewModel::pickUpAll,
-        onUndoPickUp = viewModel::undoPickUp,
+        onOpenLocation = onOpenLocation,
+        onMarkSharedPickedUp = viewModel::markSharedPickedUp,
+        onUndoRecentShare = viewModel::undoRecentShare,
+        onRecentShareDismissed = viewModel::onRecentShareDismissed,
+        onUndoFailedShown = viewModel::onUndoFailedShown,
         onRetryLoad = viewModel::retryLoad,
         onRefresh = viewModel::refresh,
-        onOpenSettings = {
-            viewModel.leave()
-            onOpenSettings()
-        },
+        onOpenHistory = onOpenHistory,
+        onOpenSettings = onOpenSettings,
         modifier = modifier,
     )
 }
@@ -178,19 +169,23 @@ fun PickupListScreen(
     onEnableNotificationAccess: () -> Unit,
     onDismissBanner: (DismissibleBanner) -> Unit,
     onScanFailedShown: () -> Unit,
-    onPickUp: (Long) -> Unit,
-    onPickUpAll: (List<Long>) -> Unit,
-    onUndoPickUp: (Long) -> Unit,
+    onOpenLocation: (location: String?, parcelIds: List<Long>, openCainiao: Boolean) -> Unit,
+    onMarkSharedPickedUp: (List<Long>) -> Unit,
+    onUndoRecentShare: (List<Long>) -> Unit,
+    onRecentShareDismissed: () -> Unit,
+    onUndoFailedShown: () -> Unit,
     onRetryLoad: () -> Unit,
     onRefresh: () -> Unit,
+    onOpenHistory: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    // 往下滚时顶栏收起、往上滚立刻出现，长列表时把顶部空间让给内容（spec §2）
     val listState = rememberLazyListState()
     val topBarState = rememberScrollAwayTopAppBarState(listState)
     val snackbarHostState = remember { SnackbarHostState() }
-    val scanFailed = (uiState as? PickupListUiState.Content)?.scanFailed == true
+    val content = uiState as? PickupListUiState.Content
+
+    val scanFailed = content?.scanFailed == true
     val scanFailedText = stringResource(R.string.scan_sms_failed)
     LaunchedEffect(scanFailed) {
         if (scanFailed) {
@@ -198,6 +193,34 @@ fun PickupListScreen(
             onScanFailedShown()
         }
     }
+
+    val recentShare = content?.recentShare
+    val sharedMessage = stringResource(R.string.shared_and_marked_picked)
+    val undoLabel = stringResource(R.string.undo)
+    LaunchedEffect(recentShare) {
+        if (recentShare != null) {
+            val result = snackbarHostState.showSnackbar(
+                message = sharedMessage,
+                actionLabel = undoLabel,
+                duration = SnackbarDuration.Long,
+            )
+            if (result == SnackbarResult.ActionPerformed) {
+                onUndoRecentShare(recentShare.ids)
+            } else {
+                onRecentShareDismissed()
+            }
+        }
+    }
+
+    val undoFailed = content?.undoFailed == true
+    val undoFailedText = stringResource(R.string.undo_failed)
+    LaunchedEffect(undoFailed) {
+        if (undoFailed) {
+            snackbarHostState.showSnackbar(undoFailedText)
+            onUndoFailedShown()
+        }
+    }
+
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val taobaoMissingText = stringResource(R.string.taobao_not_installed)
@@ -206,12 +229,12 @@ fun PickupListScreen(
             scope.launch { snackbarHostState.showSnackbar(taobaoMissingText) }
         }
     }
+
     Scaffold(
         modifier = modifier,
         containerColor = MaterialTheme.colorScheme.surface,
         snackbarHost = { SnackbarHost(snackbarHostState) },
     ) { padding ->
-        // 顶栏不放进 Scaffold，自己叠在内容上层；内容的上边距固定为顶栏完整显示时的高度
         val topInset = scrollAwayTopAppBarHeight()
         Box(Modifier.fillMaxSize()) {
             val contentModifier = Modifier
@@ -222,7 +245,6 @@ fun PickupListScreen(
                 PickupListUiState.LoadFailed -> LoadFailedContent(onRetryLoad, contentModifier)
                 is PickupListUiState.Content -> {
                     val pullState = rememberPullToRefreshState()
-                    // 列表不动，指示器从顶栏下沿浮出（下拉只发生在列表顶部，此时顶栏总是展开的）；刷新中停在拉到位的位置转圈
                     PullToRefreshBox(
                         isRefreshing = uiState.isRefreshing,
                         onRefresh = onRefresh,
@@ -238,7 +260,6 @@ fun PickupListScreen(
                             )
                         },
                     ) {
-                        // 列表铺满整屏、在顶栏与状态栏后面滚动
                         PickupList(
                             content = uiState,
                             listState = listState,
@@ -249,11 +270,15 @@ fun PickupListScreen(
                             onDismissBanner = onDismissBanner,
                             topInset = topInset,
                             bottomInset = padding.calculateBottomPadding(),
-                            onPickUp = onPickUp,
                             onOpenCainiaoStation = onOpenCainiaoStation,
-                            onPickUpAll = onPickUpAll,
-                            onUndoPickUp = onUndoPickUp,
-                            // 挂在下拉刷新里层，顶栏只跟随列表自身的滚动
+                            onOpenLocation = { card ->
+                                onOpenLocation(
+                                    card.location,
+                                    card.parcelIds,
+                                    card.primaryAction == LocationPrimaryAction.OpenCainiao,
+                                )
+                            },
+                            onRetryShareMark = onMarkSharedPickedUp,
                             modifier = Modifier
                                 .fillMaxSize()
                                 .nestedScroll(topBarState.nestedScrollConnection),
@@ -266,7 +291,24 @@ fun PickupListScreen(
                 state = topBarState,
                 contentShown = uiState is PickupListUiState.Content,
                 actions = {
-                    // 设置是目前唯一的操作，直接放图标按钮，不放只有一项的溢出菜单（spec settings §1）
+                    if (content != null && content.canShareAll) {
+                        IconButton(
+                            onClick = {
+                                val groups = content.locations
+                                    .filter { it.canShare }
+                                    .map { it.location to it.shareableParcels }
+                                val ids = content.locations.flatMap { it.shareableParcelIds }
+                                context.shareAllLocationCodes(groups)
+                                onMarkSharedPickedUp(ids)
+                            },
+                            shapes = IconButtonDefaults.shapes(),
+                        ) {
+                            Icon(Icons.Rounded.Share, contentDescription = stringResource(R.string.share_all_codes))
+                        }
+                    }
+                    IconButton(onClick = onOpenHistory, shapes = IconButtonDefaults.shapes()) {
+                        Icon(Icons.Rounded.History, contentDescription = stringResource(R.string.pickup_history_title))
+                    }
                     IconButton(onClick = onOpenSettings, shapes = IconButtonDefaults.shapes()) {
                         Icon(Icons.Rounded.Settings, contentDescription = stringResource(R.string.settings))
                     }
@@ -287,10 +329,9 @@ private fun PickupList(
     onDismissBanner: (DismissibleBanner) -> Unit,
     topInset: Dp,
     bottomInset: Dp,
-    onPickUp: (Long) -> Unit,
     onOpenCainiaoStation: () -> Unit,
-    onPickUpAll: (List<Long>) -> Unit,
-    onUndoPickUp: (Long) -> Unit,
+    onOpenLocation: (LocationCardUiModel) -> Unit,
+    onRetryShareMark: (List<Long>) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     LazyColumn(
@@ -299,16 +340,14 @@ private fun PickupList(
         contentPadding = PaddingValues(
             start = LIST_HORIZONTAL_PADDING,
             end = LIST_HORIZONTAL_PADDING,
-            top = 8.dp + topInset,
-            bottom = 16.dp + bottomInset,
+            top = 16.dp + topInset,
+            bottom = 24.dp + bottomInset,
         ),
-        // 同组卡片之间是 Expressive 分段列表的窄缝，组与组之间靠组头的上边距拉开
         verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
     ) {
-        // 同时只显示一条（spec message_source §5）
         when (permissionBanner) {
             PermissionBannerState.Sms -> item(key = "sms-permission") {
-                SmsPermissionBanner(onEnableSmsPermission, animateListItem().padding(bottom = 12.dp))
+                SmsPermissionBanner(onEnableSmsPermission, animateListItem().padding(bottom = 14.dp))
             }
             is PermissionBannerState.Notifications -> item(key = "notifications") {
                 DismissiblePermissionBanner(
@@ -316,7 +355,7 @@ private fun PickupList(
                     status = permissionBanner.status,
                     onEnable = onEnableNotifications,
                     onDismiss = { onDismissBanner(DismissibleBanner.Notifications) },
-                    modifier = animateListItem().padding(bottom = 12.dp),
+                    modifier = animateListItem().padding(bottom = 14.dp),
                 )
             }
             PermissionBannerState.NotificationAccess -> item(key = "notification-access") {
@@ -325,35 +364,38 @@ private fun PickupList(
                     status = PermissionStatus.SettingsOnly,
                     onEnable = onEnableNotificationAccess,
                     onDismiss = { onDismissBanner(DismissibleBanner.NotificationAccess) },
-                    modifier = animateListItem().padding(bottom = 12.dp),
+                    modifier = animateListItem().padding(bottom = 14.dp),
                 )
             }
             null -> Unit
         }
         item(key = "summary") {
-            PendingSummary(content.pendingCount, onOpenCainiaoStation)
+            PendingSummary(
+                pendingCount = content.pendingCount,
+                onOpenCainiaoStation = onOpenCainiaoStation,
+                modifier = Modifier.padding(bottom = 22.dp),
+            )
         }
-        content.groups.forEach { group ->
-            item(key = "group:${group.location}", contentType = "group-header") {
-                LocationGroupHeader(group, onPickUpAll, animateListItem().padding(top = 16.dp, bottom = 6.dp))
-            }
-            itemsIndexed(group.cards, key = { _, card -> card.id }, contentType = { _, _ -> "card" }) { index, card ->
-                SegmentedParcelCard(card, index, group.cards.size, onPickUp, onOpenCainiaoStation, onUndoPickUp)
-            }
-        }
-        if (content.picked.isNotEmpty()) {
-            item(key = "picked-header") {
-                PickedHeader(content.picked.size, animateListItem().padding(top = 64.dp, bottom = 8.dp))
-            }
-            itemsIndexed(content.picked, key = { _, card -> card.id }, contentType = { _, _ -> "card" }) { index, card ->
-                SegmentedParcelCard(card, index, content.picked.size, onPickUp, onOpenCainiaoStation, onUndoPickUp)
-            }
+        itemsIndexed(
+            items = content.locations,
+            key = { _, card -> card.location ?: UNKNOWN_LOCATION_KEY },
+            contentType = { _, _ -> "location-card" },
+        ) { index, card ->
+            LocationCardItem(
+                card = card,
+                shape = ListItemDefaults.segmentedShapes(index, content.locations.size).shape,
+                onOpenLocation = onOpenLocation,
+                onRetryShareMark = onRetryShareMark,
+                modifier = animateListItem(),
+            )
         }
     }
 }
 
+private const val UNKNOWN_LOCATION_KEY = "__unknown_location__"
+
 /**
- * 下拉指示器：全程待在内容区内，不滑进顶栏后面（顶栏画在内容上层，会把它切掉）。
+ * 下拉指示器：全程待在内容区内，不滑进顶栏后面。
  * 随下拉进度淡入、由小放大，并跟手下移一小段；松手后随进度归零原路收回。
  */
 @Composable
@@ -361,7 +403,6 @@ private fun PullRefreshIndicator(state: PullToRefreshState, isRefreshing: Boolea
     val indicatorModifier = modifier
         .graphicsLayer {
             val fraction = state.distanceFraction
-            // 进度 0 时贴着内容顶边，进度 1 时下移到顶边下 16dp；超拉时继续跟手
             translationY = fraction * 16.dp.toPx()
             val shown = fraction.coerceIn(0f, 1f)
             alpha = shown
@@ -373,7 +414,6 @@ private fun PullRefreshIndicator(state: PullToRefreshState, isRefreshing: Boolea
     val containerColor = PullToRefreshDefaults.loadingIndicatorContainerColor
     val indicatorColor = PullToRefreshDefaults.loadingIndicatorColor
     if (isRefreshing) {
-        // 刷新中：不确定进度，持续变形
         ContainedLoadingIndicator(
             modifier = indicatorModifier,
             containerColor = containerColor,
@@ -381,7 +421,6 @@ private fun PullRefreshIndicator(state: PullToRefreshState, isRefreshing: Boolea
             containerShape = CircleShape,
         )
     } else {
-        // 下拉中：图形随下拉进度变形
         ContainedLoadingIndicator(
             progress = { state.distanceFraction.coerceIn(0f, 1f) },
             modifier = indicatorModifier,
@@ -392,13 +431,12 @@ private fun PullRefreshIndicator(state: PullToRefreshState, isRefreshing: Boolea
     }
 }
 
-
 /** 列表左右留白，卡片边缘落在这里 */
-private val LIST_HORIZONTAL_PADDING = 16.dp
+internal val LIST_HORIZONTAL_PADDING = 16.dp
 
 /** 列表项的出现、消失、换位都用主题的 Expressive 弹簧 */
 @Composable
-private fun LazyItemScope.animateListItem(): Modifier {
+internal fun LazyItemScope.animateListItem(): Modifier {
     val motion = MaterialTheme.motionScheme
     return Modifier.animateItem(
         fadeInSpec = motion.defaultEffectsSpec(),
@@ -407,30 +445,6 @@ private fun LazyItemScope.animateListItem(): Modifier {
     )
 }
 
-@Composable
-private fun LazyItemScope.SegmentedParcelCard(
-    card: ParcelCard,
-    index: Int,
-    count: Int,
-    onPickUp: (Long) -> Unit,
-    onOpenCainiaoStation: () -> Unit,
-    onUndoPickUp: (Long) -> Unit,
-) {
-    ParcelCardItem(
-        card = card,
-        onPickUp = onPickUp,
-        onOpenCainiaoStation = onOpenCainiaoStation,
-        onUndoPickUp = onUndoPickUp,
-        modifier = animateListItem(),
-        // 同组首尾大圆角、中间小圆角，连成一组
-        shape = ListItemDefaults.segmentedShapes(index, count).shape,
-    )
-}
-
-/**
- * 短信权限关闭时的常驻横幅（spec §9）：随列表滚动，不加图标，不能关。
- * 关了新包裹一件都进不来，用 error 色系，比可选权限的横幅提醒得更重。
- */
 @Composable
 private fun SmsPermissionBanner(onEnable: () -> Unit, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
@@ -450,7 +464,6 @@ private fun SmsPermissionBanner(onEnable: () -> Unit, modifier: Modifier = Modif
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.weight(1f),
             )
-            // 跳到系统设置，按全应用口径写「去设置」并带外跳图标（AGENTS.md 按钮口径）
             TextButton(
                 onClick = onEnable,
                 shapes = ButtonDefaults.shapes(),
@@ -462,10 +475,6 @@ private fun SmsPermissionBanner(onEnable: () -> Unit, modifier: Modifier = Modif
     }
 }
 
-/**
- * 发通知、通知使用权关闭时的横幅：中性色，可点「不再提示」关掉；文字里已写明之后去哪里重新开启（spec message_source §5）。
- * 两个按钮放在文字下方靠右，不与文字并排：横幅文字长，并排会把文字挤成很多行。
- */
 @Composable
 private fun DismissiblePermissionBanner(
     text: String,
@@ -506,7 +515,11 @@ private fun DismissiblePermissionBanner(
 }
 
 @Composable
-private fun PendingSummary(pendingCount: Int, onOpenCainiaoStation: () -> Unit) {
+private fun PendingSummary(
+    pendingCount: Int,
+    onOpenCainiaoStation: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val colors = MaterialTheme.colorScheme
     val containerColor = colors.surfaceContainer
     val containerLuminance = containerColor.luminance()
@@ -514,18 +527,19 @@ private fun PendingSummary(pendingCount: Int, onOpenCainiaoStation: () -> Unit) 
     val outlineContrast = (maxOf(containerLuminance, outlineLuminance) + 0.05f) /
         (minOf(containerLuminance, outlineLuminance) + 0.05f)
     val borderColor = if (outlineContrast >= 3f) colors.outline else colors.onSurfaceVariant
-    PickupSummaryCard(containerColor = containerColor) {
-        // 「4 件待取」：数字是全页唯一的大字，后缀与之基线对齐
+    PickupSummaryCard(containerColor = containerColor, modifier = modifier) {
         Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(
                 text = pendingCount.toString(),
                 style = MaterialTheme.typography.displayLargeEmphasized,
+                // 显式指定 onSurface，避免部分系统上 surfaceContainer 与 surfaceVariant 同色时继承 onSurfaceVariant
+                color = colors.onSurface,
                 modifier = Modifier.alignByBaseline(),
             )
             Text(
                 text = stringResource(R.string.pending_suffix),
                 style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = colors.onSurfaceVariant,
                 modifier = Modifier.weight(1f, fill = false).alignByBaseline(),
             )
         }
@@ -545,16 +559,17 @@ private fun PendingSummary(pendingCount: Int, onOpenCainiaoStation: () -> Unit) 
 @Composable
 internal fun PickupSummaryCard(
     containerColor: Color = MaterialTheme.colorScheme.surfaceContainer,
+    modifier: Modifier = Modifier,
     content: @Composable RowScope.() -> Unit,
 ) {
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.extraLarge,
         color = containerColor,
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 28.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
             verticalAlignment = Alignment.CenterVertically,
             content = content,
         )
@@ -562,103 +577,7 @@ internal fun PickupSummaryCard(
 }
 
 @Composable
-private fun LocationGroupHeader(
-    group: LocationGroup,
-    onPickUpAll: (List<Long>) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    var confirming by rememberSaveable { mutableStateOf(false) }
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            // 与按钮的最小触控高度一致：「查看全部取件码」出现或隐藏时组头高度不变，下方卡片不跳动
-            .heightIn(min = LocalMinimumInteractiveComponentSize.current),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        // 「阳光小区3号楼（2 件）」：件数与地点基线对齐；不加地点图标，文字本身贴左侧对齐线
-        Row(modifier = Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                text = group.location ?: stringResource(R.string.unknown_location),
-                style = MaterialTheme.typography.titleMediumEmphasized,
-                modifier = Modifier
-                    .alignByBaseline()
-                    .weight(1f, fill = false),
-            )
-            Text(
-                text = stringResource(R.string.piece_count, group.cards.size),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.alignByBaseline(),
-            )
-        }
-        val motion = MaterialTheme.motionScheme
-        AnimatedVisibility(
-            visible = group.canRevealAll,
-            enter = fadeIn(motion.defaultEffectsSpec()),
-            exit = fadeOut(motion.fastEffectsSpec()),
-        ) {
-            // 每组一个，用低强调的标准图标按钮。图标右缘贴右侧对齐线（与卡片右缘、顶栏齿轮同一条竖线）：
-            // 右移图标与触控区之间的空白，触控区伸进列表留白，同 M3 顶栏的做法；只移绘制位置，不占布局
-            val iconInset = (LocalMinimumInteractiveComponentSize.current - IconButtonDefaults.smallIconSize) / 2
-            IconButton(
-                onClick = { confirming = true },
-                modifier = Modifier.offset(x = iconInset),
-                shapes = IconButtonDefaults.shapes(),
-            ) {
-                Icon(Icons.Rounded.Visibility, contentDescription = stringResource(R.string.reveal_all_codes))
-            }
-        }
-    }
-    if (confirming) {
-        RevealAllDialog(
-            pendingCount = group.pendingIds.size,
-            onConfirm = {
-                confirming = false
-                // 取确认时的待取包裹：对话框打开期间可能有卡片被单独查看
-                onPickUpAll(group.pendingIds)
-            },
-            onDismiss = { confirming = false },
-        )
-    }
-}
-
-/** 一次把整组记为已取，先确认（spec §5）；之后可以逐件撤销，所以不用错误色 */
-@Composable
-private fun RevealAllDialog(pendingCount: Int, onConfirm: () -> Unit, onDismiss: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.reveal_all_confirm_title)) },
-        text = { Text(stringResource(R.string.reveal_all_confirm_body, pendingCount)) },
-        confirmButton = { TextButton(onClick = onConfirm, shapes = ButtonDefaults.shapes()) { Text(stringResource(R.string.reveal)) } },
-        dismissButton = { TextButton(onClick = onDismiss, shapes = ButtonDefaults.shapes()) { Text(stringResource(R.string.cancel)) } },
-    )
-}
-
-/**
- * 「2 件已取」：与汇总「N 件待取」同句式，表明是与待取区并列的另一个区，而不是又一个地点组（spec §2）。
- * 比汇总小、用低对比色，与已取卡片整体弱化一致；上方留 64dp 把两个区分开，不加分隔线。
- */
-@Composable
-private fun PickedHeader(count: Int, modifier: Modifier = Modifier) {
-    Row(modifier = modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(
-            text = count.toString(),
-            style = MaterialTheme.typography.headlineMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.alignByBaseline(),
-        )
-        Text(
-            text = stringResource(R.string.picked_suffix),
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.alignByBaseline(),
-        )
-    }
-}
-
-@Composable
-private fun LoadFailedContent(onRetry: () -> Unit, modifier: Modifier = Modifier) {
+internal fun LoadFailedContent(onRetry: () -> Unit, modifier: Modifier = Modifier) {
     Column(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
@@ -673,79 +592,72 @@ private fun LoadFailedContent(onRetry: () -> Unit, modifier: Modifier = Modifier
     }
 }
 
-@Preview(showBackground = true, heightDp = 1400)
+@Preview(showBackground = true, heightDp = 900)
 @Composable
 private fun PickupListScreenPreview() {
-    fun card(id: Long, state: CardState, tail: String, code: String, inPickedArea: Boolean = false) = ParcelCard(
-        id = id,
-        inPickedArea = inPickedArea,
-        location = "阳光小区3号楼",
-        phoneTail = tail,
-        arrivedOn = LocalDate.of(2026, 10, 20),
-        carrier = "申通快递",
-        pickupMethod = PickupMethod.ShelfCode(code),
-        state = state,
-        undoFailed = false,
-    )
+    val today = LocalDate.of(2026, 12, 14)
     PickupTheme {
         PickupListScreen(
             uiState = PickupListUiState.Content(
-                pendingCount = 2,
-                groups = listOf(
-                    LocationGroup(
+                pendingCount = 4,
+                locations = listOf(
+                    LocationCardUiModel(
                         location = "阳光小区3号楼",
-                        cards = listOf(card(1, CardState.Revealed, "1234", "3-2-1234"), card(2, CardState.Pending, "5678", "3-2-0567")),
-                        pendingIds = listOf(2),
-                    ),
-                    LocationGroup(
-                        location = null,
-                        cards = listOf(
-                            card(3, CardState.Pending, "1234", "").copy(
-                                carrier = null,
-                                pickupMethod = PickupMethod.IdentityCode("出示淘宝身份码"),
-                            ),
+                        parcelIds = listOf(1L, 2L, 3L),
+                        parcelCount = 3,
+                        earliestArrivedAt = LocalDateTime.of(2026, 12, 12, 11, 20),
+                        latestArrivedAt = LocalDateTime.of(2026, 12, 14, 9, 40),
+                        today = today,
+                        singleLockerPosition = null,
+                        singleInstruction = null,
+                        codeCount = 2,
+                        scanToLightCount = 1,
+                        otherCount = 0,
+                        primaryAction = LocationPrimaryAction.ViewAllCodes,
+                        shareableParcelIds = listOf(1L, 2L),
+                        shareableParcels = listOf(
+                            ShareableParcel("阳光小区3号楼", "1234", PickupMethod.ShelfCode("3-2-1234")),
+                            ShareableParcel("阳光小区3号楼", "1234", PickupMethod.ShelfCode("5-1-0891")),
                         ),
-                        pendingIds = listOf(3),
+                        shareMarkFailedIds = emptyList(),
+                    ),
+                    LocationCardUiModel(
+                        location = "华强北路12号丰巢",
+                        parcelIds = listOf(4L),
+                        parcelCount = 1,
+                        earliestArrivedAt = LocalDateTime.of(2026, 12, 14, 8, 15),
+                        latestArrivedAt = LocalDateTime.of(2026, 12, 14, 8, 15),
+                        today = today,
+                        singleLockerPosition = "7" to "23",
+                        singleInstruction = null,
+                        codeCount = 1,
+                        scanToLightCount = 0,
+                        otherCount = 0,
+                        primaryAction = LocationPrimaryAction.ViewCode,
+                        shareableParcelIds = listOf(4L),
+                        shareableParcels = listOf(
+                            ShareableParcel("华强北路12号丰巢", "5678", PickupMethod.LockerCode("80123456", "7", "23")),
+                        ),
+                        shareMarkFailedIds = emptyList(),
                     ),
                 ),
-                picked = listOf(card(4, CardState.Picked, "9999", "5-1-3021", inPickedArea = true)),
+                canShareAll = true,
             ),
-            permissionBanner = PermissionBannerState.Notifications(PermissionStatus.Requestable),
+            permissionBanner = null,
             onEnableSmsPermission = {},
             onEnableNotifications = {},
             onEnableNotificationAccess = {},
             onDismissBanner = {},
             onScanFailedShown = {},
-            onPickUp = {},
-            onPickUpAll = {},
-            onUndoPickUp = {},
+            onOpenLocation = { _, _, _ -> },
+            onMarkSharedPickedUp = {},
+            onUndoRecentShare = {},
+            onRecentShareDismissed = {},
+            onUndoFailedShown = {},
             onRetryLoad = {},
             onRefresh = {},
+            onOpenHistory = {},
             onOpenSettings = {},
         )
     }
-}
-
-private const val TAOBAO_PACKAGE = "com.taobao.taobao"
-
-/**
- * 淘宝首页图标「菜鸟驿站」打开的取件页，在里面点亮灯（spec §4.1）。
- * 直接打开链接会跳过启动页的开屏广告；经 tbopen 跳转反而要过启动页（淘宝 10.68 实测，2026-11-03）
- */
-private const val TAOBAO_PICKUP_URI =
-    "https://pages-fast.m.taobao.com/wow/z/uniapp/1100731/last-mile-fe/m-end-pickup-platform/home" +
-        "?forceThemis=true&skeleton=true&x-ssr=true"
-
-/** 淘宝首页，取件页的链接失效时退回到这里，同样跳过开屏广告 */
-private const val TAOBAO_HOME_URI = "taobao://m.taobao.com/index.htm"
-
-/** 打开淘宝里的取件页；依次退回淘宝首页、从启动页打开，没装淘宝返回 false */
-private fun Context.openTaobaoPickup(): Boolean {
-    val intent = listOf(TAOBAO_PICKUP_URI, TAOBAO_HOME_URI)
-        .map { Intent(Intent.ACTION_VIEW, Uri.parse(it)).setPackage(TAOBAO_PACKAGE) }
-        .firstOrNull { it.resolveActivity(packageManager) != null }
-        ?: packageManager.getLaunchIntentForPackage(TAOBAO_PACKAGE)
-        ?: return false
-    startActivity(intent)
-    return true
 }

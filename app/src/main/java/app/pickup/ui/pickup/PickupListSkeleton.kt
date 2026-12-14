@@ -10,18 +10,15 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ListItemDefaults
-import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
@@ -29,6 +26,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -40,12 +38,11 @@ import androidx.compose.ui.unit.dp
 import app.pickup.R
 import app.pickup.ui.theme.PickupTheme
 
-/** 两组地点的卡片数，大致填满一屏 */
-private val SKELETON_GROUPS = listOf(3, 2)
+private const val SKELETON_LOCATION_COUNT = 3
 
 /**
- * 首次读取清单时的骨架屏（spec §2「首次加载」）：按真实布局排出汇总、组头与分段卡片，
- * 位置与高度都和内容一致，加载完替换时不跳动。占位块缓慢明暗呼吸。
+ * 首次读取清单时的骨架屏（spec §2「首次加载」）：按首页真实布局排出汇总卡片与紧凑分段地点卡片，
+ * 加载完替换时列表不跳动。占位块缓慢明暗呼吸。
  */
 @Composable
 fun PickupListSkeleton(modifier: Modifier = Modifier) {
@@ -58,17 +55,17 @@ fun PickupListSkeleton(modifier: Modifier = Modifier) {
     )
     Column(
         modifier = modifier
-            // 与清单 LazyColumn 的 contentPadding 一致
-            .padding(start = 16.dp, end = 16.dp, top = 8.dp)
+            .padding(start = 16.dp, end = 16.dp, top = 16.dp)
             .graphicsLayer { this.alpha = alpha }
             .clearAndSetSemantics { contentDescription = loading },
-        verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
+        verticalArrangement = Arrangement.spacedBy(24.dp),
     ) {
         SummarySkeleton()
-        SKELETON_GROUPS.forEach { count ->
-            GroupHeaderSkeleton(Modifier.padding(top = 16.dp, bottom = 6.dp))
-            repeat(count) { index ->
-                CardSkeleton(index, count)
+        Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
+            repeat(SKELETON_LOCATION_COUNT) { index ->
+                LocationCardSkeleton(
+                    shape = ListItemDefaults.segmentedShapes(index, SKELETON_LOCATION_COUNT).shape,
+                )
             }
         }
     }
@@ -92,43 +89,28 @@ private fun SummarySkeleton() {
     }
 }
 
-/** 组头：地点名，与按钮的最小触控高度等高 */
+/** 紧凑地点卡片骨架：左两行信息 + 右侧件数占位 */
 @Composable
-private fun GroupHeaderSkeleton(modifier: Modifier = Modifier) {
-    Box(modifier.height(LocalMinimumInteractiveComponentSize.current), contentAlignment = Alignment.CenterStart) {
-        Bone(width = 112.dp, height = 16.dp, color = MaterialTheme.colorScheme.surfaceContainerHigh)
-    }
-}
-
-/** 卡片：取件码与按钮一行，底部一行次要信息；内边距与行距同 [ParcelCardItem] */
-@Composable
-private fun CardSkeleton(index: Int, count: Int) {
+private fun LocationCardSkeleton(shape: Shape) {
     val boneColor = MaterialTheme.colorScheme.surfaceContainerHighest
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = ListItemDefaults.segmentedShapes(index, count).shape,
+        shape = shape,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            // 按钮连同最小触控区一起占高
-            Row(
-                modifier = Modifier.heightIn(min = LocalMinimumInteractiveComponentSize.current),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+        Row(
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 18.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Bone(width = 144.dp, height = 24.dp, color = boneColor)
-                Spacer(Modifier.weight(1f))
-                Bone(width = 104.dp, height = ButtonDefaults.MinHeight, color = boneColor, pill = true)
+                Bone(width = 148.dp, height = 20.dp, color = boneColor)
+                Bone(width = 112.dp, height = 14.dp, color = boneColor)
             }
-            val metaHeight = with(LocalDensity.current) { MaterialTheme.typography.labelMedium.lineHeight.toDp() }
-            Row(
-                modifier = Modifier.padding(top = 8.dp).height(metaHeight).fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Bone(width = 96.dp, height = 12.dp, color = boneColor)
-                Spacer(Modifier.weight(1f))
-                Bone(width = 56.dp, height = 12.dp, color = boneColor)
-            }
+            Bone(width = 36.dp, height = 16.dp, color = boneColor)
         }
     }
 }
