@@ -14,34 +14,9 @@ class FakeParcelRepository : ParcelRepository {
     val items = MutableStateFlow<List<Parcel>>(emptyList())
     var failReads = false
     var failWrites = false
-    /** 仅对集合内的 ID 触发写入失败，用于模拟部分包裹失败 */
-    var failWriteIds: Set<Long> = emptySet()
 
-    override fun observePendingParcels(): Flow<List<Parcel>> =
-        items.map { list ->
-            if (failReads) throw SQLiteException()
-            list.filter { it.status == ParcelStatus.Pending }
-        }
-
-    override fun observeParcelsByIds(ids: List<Long>): Flow<List<Parcel>> {
-        val idSet = ids.toSet()
-        return items.map { list ->
-            if (failReads) throw SQLiteException()
-            list.filter { it.id in idSet }
-        }
-    }
-
-    override fun observePickedParcels(since: Instant): Flow<List<Parcel>> =
-        items.map { list ->
-            if (failReads) throw SQLiteException()
-            list.filter {
-                val status = it.status
-                status is ParcelStatus.PickedUp && !status.at.isBefore(since)
-            }.sortedWith(
-                compareByDescending<Parcel> { (it.status as ParcelStatus.PickedUp).at }
-                    .thenBy { it.id },
-            )
-        }
+    override fun observeVisibleParcels(pickedSince: Instant): Flow<List<Parcel>> =
+        items.map { if (failReads) throw SQLiteException() else it }
 
     override suspend fun getPendingParcels(): List<Parcel> {
         if (failReads) throw SQLiteException()
@@ -63,7 +38,7 @@ class FakeParcelRepository : ParcelRepository {
     }
 
     private fun setStatus(id: Long, status: ParcelStatus) {
-        if (failWrites || id in failWriteIds) throw SQLiteException()
+        if (failWrites) throw SQLiteException()
         items.update { list -> list.map { if (it.id == id) it.copy(status = status) else it } }
     }
 }

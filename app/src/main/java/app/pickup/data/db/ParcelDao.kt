@@ -7,23 +7,15 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface ParcelDao {
-    /** 全部待取包裹（首页地点卡片使用） */
-    @Query("SELECT * FROM parcel WHERE picked_at IS NULL")
-    fun observePending(): Flow<List<ParcelEntity>>
-
-    /** 按 ID 集合观察包裹（现场取件页冻结本次查看范围使用） */
-    @Query("SELECT * FROM parcel WHERE id IN (:ids)")
-    fun observeByIds(ids: List<Long>): Flow<List<ParcelEntity>>
-
-    /** [since] 之后记为已取的包裹，按取件时间倒序（取件记录页使用） */
-    @Query("SELECT * FROM parcel WHERE picked_at IS NOT NULL AND picked_at >= :since ORDER BY picked_at DESC, id ASC")
-    fun observePickedSince(since: Long): Flow<List<ParcelEntity>>
+    /** 全部待取的包裹，加上 [pickedSince] 之后记为已取的 */
+    @Query("SELECT * FROM parcel WHERE picked_at IS NULL OR picked_at >= :pickedSince")
+    fun observeVisible(pickedSince: Long): Flow<List<ParcelEntity>>
 
     /** [pickedAt] 为空即改回待取 */
     @Query("UPDATE parcel SET picked_at = :pickedAt WHERE id = :id")
     suspend fun setPickedAt(id: Long, pickedAt: Long?)
 
-    /** 记为已取的件数，含记录页已不显示的 30 天以前的 */
+    /** 记为已取的件数，含清单里已不显示的 30 天以前的 */
     @Query("SELECT COUNT(*) FROM parcel WHERE picked_at IS NOT NULL")
     fun observePickedCount(): Flow<Int>
 

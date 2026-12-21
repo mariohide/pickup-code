@@ -56,7 +56,6 @@ fun ScrollAwayTopAppBar(
     state: ScrollAwayTopAppBarState,
     modifier: Modifier = Modifier,
     contentShown: Boolean = true,
-    navigationIcon: @Composable () -> Unit = {},
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     val floatingFraction by animateFloatAsState(
@@ -73,7 +72,6 @@ fun ScrollAwayTopAppBar(
                 .graphicsLayer { translationY = if (contentShown) state.offset else 0f }
                 // 底色自己画：TopAppBar 会对传入的容器色再做一次动画，与状态栏遮罩先后变色
                 .drawBehind { drawRect(lerp(surface, floatingColor, floatingFraction)) },
-            navigationIcon = navigationIcon,
             actions = actions,
             // 状态栏由遮罩负责，顶栏只留左右安全区
             windowInsets = TopAppBarDefaults.windowInsets.only(WindowInsetsSides.Horizontal),

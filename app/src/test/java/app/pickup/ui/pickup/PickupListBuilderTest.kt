@@ -5,113 +5,144 @@ import app.pickup.model.ParcelStatus
 import app.pickup.model.PickupMethod
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.Instant
-import java.time.LocalDate
 import java.time.ZoneOffset
 
 class PickupListBuilderTest {
 
-    private val today = LocalDate.of(2026, 12, 14)
-
     @Test
-    fun `按地点聚合，按组内最近到件时间从新到旧排序，未识别地点排最后`() {
+    fun `按地点分组，组与组内都按到件时间从新到旧，未识别地点排最后`() {
         val content = build(
-            parcel(1, location = null, arrivedAt = 10),
-            parcel(2, location = "B", arrivedAt = 50),
-            parcel(3, location = "A", arrivedAt = 90),
-            parcel(4, location = "B", arrivedAt = 30),
+            parcel(1, location = null, arrivedAt = 1),
+            parcel(2, location = "B", arrivedAt = 5),
+            parcel(3, location = "A", arrivedAt = 9),
+            parcel(4, location = "B", arrivedAt = 3),
         )
 
-        assertEquals(4, content.pendingCount)
-        assertEquals(listOf("A", "B", null), content.locations.map { it.location })
-        assertEquals(listOf(2L, 4L), content.locations[1].parcelIds)
+        assertEquals(listOf("A", "B", null), content.groups.map { it.location })
+        assertEquals(listOf(2L, 4L), content.groups[1].cards.map { it.id })
     }
 
     @Test
-    fun `不同包裹组合对应正确的主操作按钮与方式统计`() {
-        val content = build(
-            parcel(1, location = "普通单件", arrivedAt = 50, method = PickupMethod.ShelfCode("3-2-1234")),
-            parcel(2, location = "亮灯单件", arrivedAt = 40, method = PickupMethod.ShelfCode("5-1-0001", scanToLight = true)),
-            parcel(3, location = "身份码单件", arrivedAt = 30, method = PickupMethod.IdentityCode("出示淘宝身份码")),
-            parcel(4, location = "无码多件", arrivedAt = 25, method = PickupMethod.IdentityCode("出示淘宝身份码")),
-            parcel(5, location = "无码多件", arrivedAt = 20, method = PickupMethod.Other("凭手机尾号取件")),
-            parcel(6, location = "混合多件", arrivedAt = 15, method = PickupMethod.LockerCode("80123456", "7", "23")),
-            parcel(7, location = "混合多件", arrivedAt = 10, method = PickupMethod.ShelfCode("6-1-0002", scanToLight = true)),
-        )
+    fun `本页内刚记为已取的包裹留在待取区原位，显示为 Revealed`() {
+        val revealed = parcel(1, location = "A", arrivedAt = 1, pickedAt = 100)
+        val content = build(revealed, parcel(2, location = "A", arrivedAt = 2), areas = mapOf(1L to ListArea.Pending))
 
-        val byLocation = content.locations.associateBy { it.location }
-        assertEquals(LocationPrimaryAction.ViewCode, byLocation.getValue("普通单件").primaryAction)
-        assertEquals(LocationPrimaryAction.OpenCainiao, byLocation.getValue("亮灯单件").primaryAction)
-        assertEquals(LocationPrimaryAction.MarkPickedUp, byLocation.getValue("身份码单件").primaryAction)
-        assertEquals("出示淘宝身份码", byLocation.getValue("身份码单件").singleInstruction)
-        assertEquals(LocationPrimaryAction.ViewMethods, byLocation.getValue("无码多件").primaryAction)
-
-        val mixed = byLocation.getValue("混合多件")
-        assertEquals(LocationPrimaryAction.ViewAllCodes, mixed.primaryAction)
-        assertEquals(1, mixed.codeCount)
-        assertEquals(1, mixed.scanToLightCount)
-        assertEquals(listOf(6L), mixed.shareableParcelIds)
-        assertTrue(mixed.canShare)
-        assertFalse(byLocation.getValue("亮灯单件").canShare)
+        val cards = content.groups.single().cards
+        assertEquals(listOf(2L, 1L), cards.map { it.id })
+        assertEquals(CardState.Revealed, cards.single { it.id == 1L }.state)
+        assertTrue(content.picked.isEmpty())
+        assertEquals(1, content.pendingCount)
     }
 
     @Test
-    fun `存在至少一件可分享取件码时显示顶栏分享按钮`() {
-        val noShareable = build(
-            parcel(1, location = "A", arrivedAt = 20, method = PickupMethod.IdentityCode("出示淘宝身份码")),
-            parcel(2, location = "B", arrivedAt = 10, method = PickupMethod.ShelfCode("5-1-0001", scanToLight = true)),
+    fun `组内待取不足 2 件时不能查看全部，组头件数仍数列出的卡片`() {
+        val content = build(
+            parcel(1, location = "A", arrivedAt = 1, pickedAt = 100),
+            parcel(2, location = "A", arrivedAt = 2),
+            areas = mapOf(1L to ListArea.Pending),
         )
-        assertFalse(noShareable.canShareAll)
 
-        val oneShareable = build(
-            parcel(1, location = "A", arrivedAt = 20, method = PickupMethod.ShelfCode("3-2-1234")),
-            parcel(2, location = "B", arrivedAt = 10, method = PickupMethod.ShelfCode("5-1-0001", scanToLight = true)),
-        )
-        assertTrue(oneShareable.canShareAll)
+        val group = content.groups.single()
+        assertEquals(2, group.cards.size)
+        assertEquals(listOf(2L), group.pendingIds)
+        assertFalse(group.canRevealAll)
     }
 
     @Test
-    fun `单件快递柜露出柜号格口，首页分享标记失败落到对应地点卡片`() {
+    fun `记为已取失败的包裹仍是待取，显示为 MarkFailed`() {
         val content = build(
-            parcel(1, location = "丰巢", arrivedAt = 20, method = PickupMethod.LockerCode("80123456", "7", "23")),
-            parcel(2, location = "驿站", arrivedAt = 10, method = PickupMethod.ShelfCode("3-2-1234")),
-            shareMarkFailedIds = setOf(2L),
+            parcel(1, location = "A", arrivedAt = 1),
+            parcel(2, location = "A", arrivedAt = 2),
+            failures = mapOf(1L to CardFailure.MarkFailed),
         )
 
-        val locker = content.locations.single { it.location == "丰巢" }
-        assertEquals("7" to "23", locker.singleLockerPosition)
-        assertTrue(locker.shareMarkFailedIds.isEmpty())
+        val group = content.groups.single()
+        assertEquals(CardState.MarkFailed, group.cards.single { it.id == 1L }.state)
+        assertEquals(2, content.pendingCount)
+        assertTrue(group.canRevealAll)
+    }
 
-        val station = content.locations.single { it.location == "驿站" }
-        assertNull(station.singleLockerPosition)
-        assertEquals(listOf(2L), station.shareMarkFailedIds)
+    @Test
+    fun `已取区改回待取的包裹留在已取区原位`() {
+        val content = build(
+            parcel(1, location = "A", arrivedAt = 1, pickedAt = 50),
+            parcel(2, location = "A", arrivedAt = 2),
+            parcel(3, location = "A", arrivedAt = 3, pickedAt = 40),
+            areas = mapOf(1L to ListArea.Picked(Instant.ofEpochMilli(50)), 2L to ListArea.Picked(Instant.ofEpochMilli(60))),
+        )
+
+        // 按进入页面时的取件时间从新到旧
+        assertEquals(listOf(2L, 1L, 3L), content.picked.map { it.id })
+        assertEquals(CardState.Pending, content.picked[0].state)
+        assertTrue(content.picked.all { it.inPickedArea })
+        assertTrue(content.groups.isEmpty())
+    }
+
+    @Test
+    fun `撤销失败只标在仍为已取的卡片上`() {
+        val content = build(
+            parcel(1, location = "A", arrivedAt = 1, pickedAt = 50),
+            failures = mapOf(1L to CardFailure.UndoFailed),
+        )
+
+        assertTrue(content.picked.single().undoFailed)
+    }
+
+    @Test
+    fun `仅待取的普通货架码和快递柜码可分享，排除扫码亮灯、无码与已揭码`() {
+        val content = build(
+            parcel(1, location = "A", arrivedAt = 5, method = PickupMethod.ShelfCode("3-2-1")),
+            parcel(2, location = "A", arrivedAt = 4, method = PickupMethod.LockerCode("801234", "7", "23")),
+            parcel(3, location = "A", arrivedAt = 3, method = PickupMethod.ShelfCode("76665", scanToLight = true)),
+            parcel(4, location = "A", arrivedAt = 2, method = PickupMethod.IdentityCode("出示淘宝身份码")),
+            parcel(5, location = "A", arrivedAt = 1, pickedAt = 100, method = PickupMethod.ShelfCode("9-9-9")),
+            parcel(6, location = "B", arrivedAt = 1, method = PickupMethod.Other("凭尾号取件")),
+            areas = mapOf(5L to ListArea.Pending),
+        )
+
+        val groupA = content.groups.single { it.location == "A" }
+        val groupB = content.groups.single { it.location == "B" }
+        assertEquals(listOf(1L, 2L), groupA.shareablePendingIds)
+        assertEquals(2, groupA.shareablePendingParcels.size)
+        assertTrue(groupA.canShare)
+        assertFalse(groupB.canShare)
+        assertTrue(content.canShareAll)
+    }
+
+    @Test
+    fun `单件可分享包裹的地点支持组头与顶栏分享，但不能查看全部`() {
+        val content = build(
+            parcel(1, location = "A", arrivedAt = 1),
+        )
+
+        val group = content.groups.single()
+        assertTrue(group.canShare)
+        assertFalse(group.canRevealAll)
+        assertTrue(content.canShareAll)
     }
 
     private fun build(
         vararg parcels: Parcel,
-        shareMarkFailedIds: Set<Long> = emptySet(),
-    ) = buildPickupListContent(
-        pendingParcels = parcels.toList(),
-        shareMarkFailedIds = shareMarkFailedIds,
-        zone = ZoneOffset.UTC,
-        today = today,
-    )
+        areas: Map<Long, ListArea> = emptyMap(),
+        failures: Map<Long, CardFailure> = emptyMap(),
+    ) = buildPickupListContent(parcels.toList(), areas, failures, zone = ZoneOffset.UTC)
 
     private fun parcel(
         id: Long,
         location: String?,
         arrivedAt: Long,
+        pickedAt: Long? = null,
         method: PickupMethod = PickupMethod.ShelfCode("3-2-$id"),
     ) = Parcel(
         id = id,
         carrier = "申通快递",
-        arrivedAt = Instant.ofEpochSecond(arrivedAt),
+        arrivedAt = Instant.ofEpochMilli(arrivedAt),
         location = location,
         phoneTail = "1234",
         pickupMethod = method,
-        status = ParcelStatus.Pending,
+        status = pickedAt?.let { ParcelStatus.PickedUp(Instant.ofEpochMilli(it)) } ?: ParcelStatus.Pending,
     )
 }

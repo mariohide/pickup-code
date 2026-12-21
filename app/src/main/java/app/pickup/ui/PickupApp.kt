@@ -32,8 +32,6 @@ import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.scene.Scene
 import androidx.navigation3.ui.NavDisplay
 import app.pickup.ui.onboarding.OnboardingRoute
-import app.pickup.ui.pickup.LocationPickupRoute
-import app.pickup.ui.pickup.PickupHistoryRoute
 import app.pickup.ui.pickup.PickupListRoute
 import app.pickup.ui.settings.SettingsRoute
 import kotlinx.coroutines.delay
@@ -42,18 +40,6 @@ import kotlinx.serialization.Serializable
 @Serializable
 data object PickupListNavKey : NavKey
 
-/** 现场取件页：冻结本次查看的包裹 ID，进入即全宽大字展示并记为已取（spec pickup_list.md §4） */
-@Serializable
-data class LocationPickupNavKey(
-    val location: String?,
-    val parcelIds: List<Long>,
-    val openCainiaoOnEnter: Boolean = false,
-) : NavKey
-
-/** 取件记录页：近 30 天已取包裹（spec pickup_list.md §5） */
-@Serializable
-data object PickupHistoryNavKey : NavKey
-
 @Serializable
 data object SettingsNavKey : NavKey
 
@@ -61,33 +47,14 @@ data object SettingsNavKey : NavKey
 @Serializable
 data class OnboardingNavKey(val fromSettings: Boolean) : NavKey
 
-/** 应用的导航：取件清单为首页，现场取件页、取件记录页、设置页在其上；引导没完成时先进引导，完成后由清单代替 */
+/** 应用的导航：取件清单为首页，设置页在其上；引导没完成时先进引导，完成后由清单代替 */
 @Composable
 fun PickupApp(onboardingCompleted: Boolean, modifier: Modifier = Modifier) {
     val backStack = rememberNavBackStack(if (onboardingCompleted) PickupListNavKey else OnboardingNavKey(fromSettings = false))
     val entryProvider = remember(backStack) {
         entryProvider {
             entry<PickupListNavKey> {
-                PickupListRoute(
-                    onOpenLocation = { location, parcelIds, openCainiao ->
-                        backStack.add(LocationPickupNavKey(location, parcelIds, openCainiao))
-                    },
-                    onOpenHistory = { backStack.add(PickupHistoryNavKey) },
-                    onOpenSettings = { backStack.add(SettingsNavKey) },
-                )
-            }
-            entry<LocationPickupNavKey> { key ->
-                LocationPickupRoute(
-                    location = key.location,
-                    parcelIds = key.parcelIds,
-                    openCainiaoOnEnter = key.openCainiaoOnEnter,
-                    onBack = { backStack.removeLastOrNull() },
-                )
-            }
-            entry<PickupHistoryNavKey> {
-                PickupHistoryRoute(
-                    onBack = { backStack.removeLastOrNull() },
-                )
+                PickupListRoute(onOpenSettings = { backStack.add(SettingsNavKey) })
             }
             entry<SettingsNavKey> {
                 SettingsRoute(
@@ -202,3 +169,4 @@ private fun rememberPoppedEntryReleaseDecorator(
         if (!inBackStack && fadedOut) Spacer(Modifier.fillMaxSize()) else entry.Content()
     })
 }
+

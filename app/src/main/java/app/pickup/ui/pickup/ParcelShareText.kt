@@ -8,7 +8,7 @@ import app.pickup.model.PickupMethod
 
 /**
  * 仅普通货架码和快递柜码支持分享取件码；
- * 扫码亮灯（需跳转第三方程序取件）、身份码与其他无取件码的方式除外（spec pickup_list.md §6）。
+ * 扫码亮灯（需跳转第三方程序取件）、身份码与其他无取件码的方式除外（spec pickup_list.md §5.1）。
  */
 internal fun PickupMethod.canShareCode(): Boolean = when (this) {
     is PickupMethod.ShelfCode -> !scanToLight
